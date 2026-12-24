@@ -21,3 +21,16 @@
 !/assets/dorm4.png
 !/assets/parcel.png
 !/assets/print.png
+
+# 文档只收录已检查的游戏窗口截图和本地徽章。
+!/docs/
+/docs/*
+!/docs/badges/
+/docs/badges/*
+!/docs/badges/python.svg
+!/docs/badges/tkinter.svg
+!/docs/badges/license.svg
+!/docs/screenshots/
+/docs/screenshots/*
+!/docs/screenshots/route-preview.png
+!/docs/screenshots/route-review.png

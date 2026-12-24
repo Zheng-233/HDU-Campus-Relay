@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="102" height="22" viewBox="0 0 102 22" role="img" aria-labelledby="title">
+  <title id="title">GUI Tkinter</title>
+  <rect width="102" height="22" rx="5" fill="#233732"/>
+  <path fill="#12634D" d="M41 0h56q5 0 5 5v12q0 5-5 5H41z"/>
+  <g fill="#fff" font-family="Verdana,DejaVu Sans,sans-serif" font-size="12" text-anchor="middle">
+    <text x="20.5" y="15">GUI</text>
+    <text x="71.5" y="15" font-weight="bold">Tkinter</text>
+  </g>
+</svg>
