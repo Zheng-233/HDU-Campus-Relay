@@ -1,0 +1,23 @@
+# 仅跟踪游戏运行文件和仓库说明，避免误收存档、课件、视频或本地配置。
+# 新增源码和素材时，在下面明确列出对应路径。
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/LICENSE
+!/game.py
+!/levels.py
+!/main.py
+!/records.py
+!/strategy.py
+!/ui.py
+
+!/assets/
+/assets/*
+!/assets/campus.png
+!/assets/canteen.png
+!/assets/classroom.png
+!/assets/dorm2.png
+!/assets/dorm4.png
+!/assets/parcel.png
+!/assets/print.png
