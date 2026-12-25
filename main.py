@@ -57,6 +57,7 @@ def play_level(key):
     state = game.new_game(level)
     check_in = str(len(level["tasks"]) + 1)
     print(level["title"], level["intro"])
+    print("最高分中最快为 S，以下为各档最低分（恰好达线才看用时）\n" + game.grade_line(level))
     while state["status"] == "playing":
         show_turn(level, state, check_in)
         choice = input("下一步 > ").strip()
@@ -73,7 +74,7 @@ def play_level(key):
 
 def main():
     print("杭电课间接力（路线与时间为游戏设定）")
-    menu = "\n".join(f'{k}. {v["title"]}' for k, v in LEVELS.items())
+    menu = "\n".join(f'{k}. {v["difficulty"]} · {v["title"]}' for k, v in LEVELS.items())
     try:
         while True:
             print(f"\n{menu}\n5. 查看个人纪录\n6. 查看玩法\n0. 退出")

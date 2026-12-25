@@ -108,25 +108,38 @@ def compare_routes(level, state):
     return routes, stats
 
 
+def rating(level, state, best):
+    """按得分优先、同分用时短优先的顺序，返回等级和最近一档的目标。"""
+    if state["status"] != "success":
+        return None, "下次留足签到时间"
+    points, elapsed = state["points"], state["elapsed"]
+    thresholds = {"S": (best["points"], best["elapsed"]), **level["grades"]}
+    gap = "已达到最高分和最短用时。"
+    for grade, (score, limit) in thresholds.items():
+        if (points, -elapsed) >= (score, -limit):
+            return grade, gap
+        if points == score:
+            gap = f"同分升到 {grade} 需快 {elapsed - limit} 分钟"
+        else:
+            gap = f"距 {grade} 线还差 {score - points} 分"
+            if limit < level["time_limit"]:
+                gap += f"（{score} 分需在 {limit} 分钟内签到）"
+    return "D", gap
+
+
 def review(level, state, best):
-    """只按成绩评级。参考路线不唯一，提示从哪一步开始尝试另一种走法。"""
+    """参考路线不唯一，提示从哪一步开始尝试另一种走法。"""
     if best is None:
         return "本关无可行路线", "请检查签到时限。"
     points, elapsed = state["points"], state["elapsed"]
-    goal, fastest = best["points"], best["elapsed"]
-    if state["status"] != "success":
+    grade, gap = rating(level, state, best)
+    if grade is None:
         title = f"超时  /  已用 {elapsed} 分钟，成绩无效"
-    elif points == goal and elapsed == fastest:
-        return f"S  完美接力    {points} 分  /  {elapsed} 分钟", "已达到最高分和最短用时。"
+    elif grade == "S":
+        return f"S  完美接力    {points} 分  /  {elapsed} 分钟", gap
     else:
-        grade = "B" if points * 5 >= goal * 4 else "C" if points * 5 >= goal * 3 else "D"
-        if points == goal:
-            grade = "A"
-        title = f"{grade}  签到成功    {points} / {goal} 分  ·  {elapsed} 分钟"
-    gap = f"还差 {goal - points} 分" if points < goal else f"可省 {elapsed - fastest} 分钟"
-    if state["status"] != "success":
-        gap = "下次留足签到时间"
-    elif len(state["steps"]) > 1:
+        title = f'{grade}  签到成功    {points} / {best["points"]} 分  ·  {elapsed} 分钟'
+    if grade in ("B", "C", "D") and len(state["steps"]) > 1:
         # 从签到前的位置检查漏掉的限时任务，解释为什么最后一刻来不及补办。
         last = state["steps"][-2]
         before = dict(state, location=last["location"], elapsed=last["finish"])
@@ -135,12 +148,12 @@ def review(level, state, best):
             if key in missed and "window" in task and state["completed"].issuperset(task.get("requires", ())):
                 plan = game.plan_task(level, before, key)
                 if plan["status"] == "已截止":
-                    gap = f'签到前再做任务 {key}，最快第 {plan["finish"]} 分钟完成，截止第 {task["window"][1]} 分钟'
+                    gap += f'。任务 {key} 最早第 {plan["finish"]} 分钟补完，截止第 {task["window"][1]} 分钟'
                     break
     for i, (mine, ref) in enumerate(zip(state["steps"], best["steps"]), 1):
         if mine["name"] != ref["name"]:
             return title, f'{gap}。第 {i} 步可试「{ref["name"]}」。'
-    return title, "查看最优路线，留足去教室的时间。"
+    return title, gap + "。可切换到最优路线查看每步用时。"
 
 
 def benchmark(levels):

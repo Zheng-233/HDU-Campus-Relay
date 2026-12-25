@@ -4,6 +4,7 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/CHANGELOG.md
 !/LICENSE
 !/game.py
 !/levels.py
@@ -34,3 +35,4 @@
 /docs/screenshots/*
 !/docs/screenshots/route-preview.png
 !/docs/screenshots/route-review.png
+!/docs/screenshots/grade-a.png

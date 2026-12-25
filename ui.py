@@ -1,6 +1,7 @@
 """《杭电课间接力》图形界面。地图和任务列表共用同一套计时规则。"""
 
 import tkinter as tk
+from math import hypot
 from pathlib import Path
 from tkinter import messagebox, ttk
 
@@ -91,7 +92,7 @@ class RelayWindow:
         return page
 
     def show_home(self):
-        page = self.page("选择关卡", "从绍信公寓出发，赶在铃响前到教室签到。", home=True)
+        page = self.page("选择关卡", "从绍信公寓出发。先点地图预览，再办理任务，别忘了留时间去正心楼签到。", home=True)
         try:
             saved = records.load_records()
             info = "个人纪录优先保留高分，同分时保留用时较短的一局。"
@@ -114,7 +115,8 @@ class RelayWindow:
             label(card, key.zfill(2) + "    " + level["title"], 19, GREEN, True).pack(anchor="w")
             pic = ("print", "parcel", "canteen", "classroom")[i]
             label(card, image=self.art.get(pic, "")).pack(side="right")
-            label(card, f'{level["time_limit"]} 分钟    ·    {len(level["tasks"])} 项任务', 15, INK, True).pack(anchor="w", pady=(12, 3))
+            meta = f'{level["difficulty"]}   ·   {level["time_limit"]} 分钟   ·   {len(level["tasks"])} 项任务'
+            label(card, meta, 15, INK, True).pack(anchor="w", pady=(12, 3))
             label(card, level["intro"], 13, MUTED, wraplength=234).pack(anchor="w")
 
     def layout_map(self, page):
@@ -127,7 +129,7 @@ class RelayWindow:
         self.location.pack(side="left")
         if self.routes is None:
             label(legend, "┄┄  下一步", 13, ORANGE).pack(side="right", padx=(13, 0))
-        label(legend, "━━  " + ("已走路线" if self.routes is None else "所选路线"), 13, GREEN).pack(side="right")
+        label(legend, "━━  " + ("已走路线" if self.routes is None else "所选路线    数字对应右侧步骤"), 13, GREEN).pack(side="right")
         self.canvas = tk.Canvas(page, bg="#dfedcc", highlightthickness=0, width=1, height=1)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", self.draw_map)
@@ -222,7 +224,9 @@ class RelayWindow:
         self.sign_in.configure(text=f"直接签到\n第 {direct} 分钟到达", fg=RED if direct > limit else GREEN)
         self.execute.configure(state="disabled", bg=PAPER, text="办理任务\n请选择任务")
         title = f"当前位置到教室还需步行 {walk} 分钟"
-        detail = message or "点击地图上的地点或任务，预览各步用时。\n同一地点有多项任务时，连点可以切换。"
+        detail = message or "点建筑或任务预览，不扣时间。连点可切换。\n对比两种到达时间，再决定办事还是签到。"
+        if self.level_id == "1" and not done and not message:
+            detail = "先点图文店，再点绍味堂，预览不扣时间。\n比较得分和到达时间，选一项办理后签到。"
         caption, arrival, timeout = "直接签到", direct, None
         if self.selected is not None:
             plan = game.plan_task(self.level, self.state, self.selected)
@@ -265,7 +269,7 @@ class RelayWindow:
         elif self.state["status"] == "playing":
             name = self.level["tasks"][self.selected]["name"]
             self.selected = self.target = None
-            self.refresh_turn(f"已完成「{name}」。\n可继续选择任务，或直接前往教室签到。")
+            self.refresh_turn(f"已完成「{name}」。\n可以继续选任务，或点「直接签到」去教室。")
         else:
             self.show_recap()
 
@@ -352,12 +356,18 @@ class RelayWindow:
         legs = list(zip(walked, walked[1:]))
         if target:
             legs.append((walked[-1], target))
+        edges = [frozenset(pair) for pair in legs]
         for i, (start, end) in enumerate(legs):
             if start == end:
                 continue
             preview = target and i == len(legs) - 1
             x, y = points[start]
             u, v = points[end]
+            # 同一段往返时沿固定法线错开，让两个方向的箭头都可见。
+            lane = edges[:i].count(edges[i]) - (edges.count(edges[i]) - 1) / 2
+            shift = lane * (12 if (x, y) < (u, v) else -12) / hypot(u - x, v - y)
+            dx, dy = (y - v) * shift, (u - x) * shift
+            x, y, u, v = x + dx, y + dy, u + dx, v + dy
             middle = (x + (u - x) * .54, y + (v - y) * .54)
             color = "#d96518" if preview else GREEN
             style = dict(fill=color, width=4, dash=(7, 6) if preview else (), tags="preview" if preview else "route")
@@ -367,6 +377,10 @@ class RelayWindow:
 
         for name, (x, y) in points.items():
             _, _, short, pic = MAP_POINTS[name]
+            if self.routes is not None:
+                visits = [str(i) for i, stop in enumerate(walked[1:], 1) if stop == name]
+                if visits:
+                    short = "·".join(visits) + "  " + short
             tags = ("place", f"place:{name}")
             canvas.create_image(x, y + 6, image=self.art.get(pic, ""), anchor="s", tags=tags)
             active = name == walked[-1]

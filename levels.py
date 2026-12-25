@@ -28,9 +28,12 @@ def make_task(name, location, minutes, points, window=None, requires=()):
     return task
 
 
+# 各关按准时路线的分布设线，元组为（最低分，恰好达线时的最晚签到分钟）。
 LEVELS = {
     "1": {
         "title": "铃响前取件",
+        "difficulty": "入门",
+        "grades": {"B": (2, 6)},
         "start": DORM_2,
         "time_limit": 6,
         "intro": "两项准备都能单独完成，挑一项后赶到教室签到。",
@@ -41,6 +44,8 @@ LEVELS = {
     },
     "2": {
         "title": "班会前的十分钟",
+        "difficulty": "基础",
+        "grades": {"A": (9, 10), "B": (6, 8), "C": (5, 10)},
         "start": DORM_2,
         "time_limit": 10,
         "intro": "准备班会材料。有的同学稍后才到，有的只在前几分钟等你。",
@@ -53,6 +58,8 @@ LEVELS = {
     },
     "3": {
         "title": "小组材料接力",
+        "difficulty": "进阶",
+        "grades": {"A": (10, 13), "B": (6, 10), "C": (4, 9)},
         "start": DORM_4,
         "time_limit": 13,
         "intro": "交接打印稿前得先取件。临时多接一个差事，可能错过同学等候的时段。",
@@ -66,6 +73,8 @@ LEVELS = {
     },
     "4": {
         "title": "展示前的接力挑战",
+        "difficulty": "挑战",
+        "grades": {"A": (46, 28), "B": (41, 28), "C": (31, 28)},
         "start": DORM_2,
         "time_limit": 28,
         "intro": "取材料、装模型、做试讲。十二项准备可以取舍，先领走合练需要的材料。",

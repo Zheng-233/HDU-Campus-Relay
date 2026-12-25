@@ -1,14 +1,20 @@
 """玩家与路线策略共用的计时、任务和结算规则。"""
 
-from levels import CLASSROOM, WALK_MINUTES
+from levels import CLASSROOM, LEVELS, WALK_MINUTES
+
+
+def grade_line(level):
+    return "   ".join(f"{grade} {score} 分" + (f"（≤{limit} 分钟）" if limit < level["time_limit"] else "")
+                      for grade, (score, limit) in level["grades"].items())
 
 
 RULES = ("先选任务，再到正心楼签到。分数越高越好，同分比用时。\n"
          "步行、等候和办理都计时。早到会自动等，截止时办完仍有效。\n"
          "未解锁时先办齐前置任务。教室外耗尽时间算超时，压线签到有效。\n\n"
-         "S  最优分且用时最短　 A  最优分但用时较长\n"
-         "B  达到最优分的 80%　 C  达到 60%　 D  低于 60%\n"
-         "超时不评级。地图只示意方位，步行分钟数为游戏设定。")
+         "最高分中用时最短为 S，并列同级。其余从高到低看各关分数线。\n"
+         "恰好踩线才看括号内的用时。低于所有分数线为 D，超时不评级。\n" +
+         "\n".join(f"第 {k} 关　{grade_line(level)}" for k, level in LEVELS.items()) +
+         "\n\n第一关只有 S、B、D。地图仅示意方位，步行分钟数为游戏设定。")
 
 
 def new_game(level):
