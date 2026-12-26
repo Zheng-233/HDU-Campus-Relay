@@ -5,7 +5,7 @@ from statistics import median
 from time import perf_counter
 
 import game
-from levels import CLASSROOM, WALK_MINUTES
+from levels import WALK_MINUTES
 
 # 直达时间必须是下界，评分上界才能安全排除来不及的任务。
 TRIANGLE_OK = all(
@@ -14,66 +14,36 @@ TRIANGLE_OK = all(
 )
 
 
-def try_task(level, state, task_id):
-    """试走一步。被拒绝或已超时的分支无法继续。"""
-    candidate = game.copy_game(state)
-    error = game.complete_task(level, candidate, task_id)
-    return candidate if error is None and candidate["status"] == "playing" else None
-
-
-def finish_route(level, state):
-    candidate = game.copy_game(state)
-    game.check_in(level, candidate)
-    return candidate
-
-
 def nearest_route(level):
     """选择走路最短且办完还能直接签到的任务，并列优先菜单顺序。"""
     state = game.new_game(level)
     while True:
-        nearest, nearest_walk = None, float("inf")
-        for task_id in level["tasks"]:
-            candidate = try_task(level, state, task_id)
-            if candidate is None:
-                continue
-            classroom_arrival = candidate["elapsed"] + game.minutes_to_classroom(candidate)
-            if classroom_arrival > level["time_limit"]:
-                continue
-            walk = candidate["steps"][-1]["walk"]
-            if walk < nearest_walk:
-                nearest, nearest_walk = candidate, walk
-
+        plans = game.task_plans(level, state, remaining_only=True)
+        eligible = (k for k, p in plans.items() if not p["reason"] and p["on_time"])
+        nearest = min(eligible, key=lambda k: plans[k]["walk"], default=None)
         if nearest is None:
-            return finish_route(level, state)
-        state = nearest
+            game.check_in(level, state)
+            return state
+        game.complete_task(level, state, nearest, plan=plans[nearest])
 
 
-def better_route(candidate, best):
-    return best is None or (candidate["points"], -candidate["elapsed"]) > (best["points"], -best["elapsed"])
+def score_bound(level, state, plans=None):
+    """上界要包含尚未解锁的任务，不能按当前能否执行筛选。"""
+    if plans is None:
+        plans = game.task_plans(level, state, remaining_only=True)
+    return state["points"] + sum(max(0, level["tasks"][k]["points"]) for k, plan in plans.items()
+                                 if plan["on_time"] and k not in state["completed"])
 
 
-def score_bound(level, state):
-    """单独做每件剩余任务，忽略前置和其他任务所占的时间。"""
-    bound = state["points"]
-    for task_id, task in level["tasks"].items():
-        if task_id in state["completed"]:
-            continue
-        finish = game.plan_task(level, state, task_id)["finish"]
-        window = task.get("window")
-        if window is not None and finish > window[1]:
-            continue
-        if finish + game.walk_minutes(task["location"], CLASSROOM) <= level["time_limit"]:
-            bound += max(0, task["points"])
-    return bound
-
-
-def search_routes(level, prune=True):
+def search_routes(level, prune=True, *, nearby=None):
     """共享同一递归。开启剪枝时，以就近策略的可行解为初始最好成绩。"""
     stats = dict(expanded=0, dominated=0, bounded=0)
     arrivals = {}
-    best = nearest_route(level) if prune else None
-    if best is not None and best["status"] != "success":
-        best = None
+    best = None
+    if prune:
+        seed = nearby if nearby is not None else nearest_route(level)
+        if seed["status"] == "success":
+            best = game.copy_game(seed)
 
     def visit(state):
         nonlocal best
@@ -84,18 +54,23 @@ def search_routes(level, prune=True):
                 stats["dominated"] += 1
                 return
             arrivals[key] = elapsed
-            # 同分还可能更快，因此只剪上界严格较低的分支。
-            if TRIANGLE_OK and best is not None and score_bound(level, state) < best["points"]:
-                stats["bounded"] += 1
-                return
+        plans = game.task_plans(level, state, remaining_only=True)
+        # 同分还可能更快，因此只剪上界严格较低的分支。
+        if prune and TRIANGLE_OK and best and score_bound(level, state, plans) < best["points"]:
+            stats["bounded"] += 1
+            return
         stats["expanded"] += 1
-        direct = finish_route(level, state)
-        if direct["status"] == "success" and better_route(direct, best):
-            best = direct
-        for task_id in level["tasks"]:
-            candidate = try_task(level, state, task_id)
-            if candidate is not None:
-                visit(candidate)
+        arrival = state["elapsed"] + game.minutes_to_classroom(state)
+        score = (state["points"], -arrival)
+        if arrival <= level["time_limit"] and (best is None or score > (best["points"], -best["elapsed"])):
+            best = game.copy_game(state)
+            game.check_in(level, best)
+        for task_id, plan in plans.items():
+            if plan["reason"] or plan["timeout"]:
+                continue
+            candidate = game.copy_game(state)
+            game.complete_task(level, candidate, task_id, plan=plan)
+            visit(candidate)
 
     visit(game.new_game(level))
     return best, stats
@@ -103,8 +78,9 @@ def search_routes(level, prune=True):
 
 def compare_routes(level, state):
     """按两个界面相同的顺序返回三条路线和搜索统计。"""
-    best, stats = search_routes(level)
-    routes = (("你的路线", state), ("就近策略", nearest_route(level)), ("剪枝最优", best))
+    nearby = nearest_route(level)
+    best, stats = search_routes(level, nearby=nearby)
+    routes = (("你的路线", state), ("就近策略", nearby), ("剪枝最优", best))
     return routes, stats
 
 

@@ -1,6 +1,7 @@
 """《杭电课间接力》图形界面。地图和任务列表共用同一套计时规则。"""
 
 import tkinter as tk
+from collections import Counter
 from math import hypot
 from pathlib import Path
 from tkinter import messagebox, ttk
@@ -202,13 +203,9 @@ class RelayWindow:
             self.selected = self.target = None
             self.refresh_turn("这里没有本关任务，请选择其他地点。")
 
-    def refresh_turn(self, message=""):
-        elapsed, done = self.state["elapsed"], self.state["completed"]
-        limit, tasks = self.level["time_limit"], self.level["tasks"]
-        self.status.configure(text=f'剩余  {limit - elapsed} 分钟     暂得  {self.state["points"]} 分')
-        self.count.configure(text=f"已用 {elapsed} / {limit} 分钟    ·    已完成 {len(done)} / {len(tasks)}")
-        for key, task in tasks.items():
-            status = game.plan_task(self.level, self.state, key)["status"]
+    def update_table(self, plans):
+        for key, plan in plans.items():
+            task, status = self.level["tasks"][key], plan["status"]
             row = (f'{key:>2}   {task["name"]}', f'+{task["points"]} 分', status)
             self.table.item(key, values=row, tags=(status,))
         if self.selected:
@@ -219,18 +216,29 @@ class RelayWindow:
         elif self.table.selection():
             self.table.selection_remove(*self.table.selection())
 
+    def refresh_turn(self, message=""):
+        elapsed, done = self.state["elapsed"], self.state["completed"]
+        limit, tasks = self.level["time_limit"], self.level["tasks"]
+        self.status.configure(text=f'剩余  {limit - elapsed} 分钟     暂得  {self.state["points"]} 分')
+        self.count.configure(text=f"已用 {elapsed} / {limit} 分钟    ·    已完成 {len(done)} / {len(tasks)}")
+        plans = game.task_plans(self.level, self.state)
+        self.update_table(plans)
+        self.update_preview(plans.get(self.selected), message)
+        self.draw_map()
+
+    def update_preview(self, plan, message):
+        elapsed, limit = self.state["elapsed"], self.level["time_limit"]
         walk = game.minutes_to_classroom(self.state)
-        direct = elapsed + walk
-        self.sign_in.configure(text=f"直接签到\n第 {direct} 分钟到达", fg=RED if direct > limit else GREEN)
+        caption, arrival = "直接签到", elapsed + walk
+        self.sign_in.configure(text=f"直接签到\n第 {arrival} 分钟到达", fg=RED if arrival > limit else GREEN)
         self.execute.configure(state="disabled", bg=PAPER, text="办理任务\n请选择任务")
-        title = f"当前位置到教室还需步行 {walk} 分钟"
-        detail = message or "点建筑或任务预览，不扣时间。连点可切换。\n对比两种到达时间，再决定办事还是签到。"
-        if self.level_id == "1" and not done and not message:
-            detail = "先点图文店，再点绍味堂，预览不扣时间。\n比较得分和到达时间，选一项办理后签到。"
-        caption, arrival, timeout = "直接签到", direct, None
-        if self.selected is not None:
-            plan = game.plan_task(self.level, self.state, self.selected)
-            task = tasks[self.selected]
+        if plan is None:
+            title = f"当前位置到教室还需步行 {walk} 分钟"
+            detail = message or "点建筑或任务预览，不扣时间。连点可切换。\n对比两种到达时间，再决定办事还是签到。"
+            if self.level_id == "1" and not self.state["completed"] and not message:
+                detail = "先点图文店，再点绍味堂，预览不扣时间。\n比较得分和到达时间，选一项办理后签到。"
+        else:
+            task = self.level["tasks"][self.selected]
             title = MAP_POINTS[self.target][2] + f'   {task["points"]} 分'
             if "window" in task:
                 start, end = task["window"]
@@ -241,24 +249,21 @@ class RelayWindow:
                 self.execute.configure(text=plan["status"])
             else:
                 finish = plan["finish"]
-                back = game.walk_minutes(self.target, CLASSROOM)
-                caption, arrival = "办完再签到", finish + back
+                caption, arrival = "办完再签到", plan["check_in"]
                 detail = (f'步行      {plan["walk"]} 分钟          第 {elapsed + plan["walk"]} 分钟到达\n'
                           f'等待      {plan["wait"]} 分钟          第 {finish - plan["service"]} 分钟开始\n'
                           f'办理      {plan["service"]} 分钟          第 {finish} 分钟办完\n'
-                          f'步行      {back} 分钟          前往目标教室')
-                if finish >= limit:
-                    timeout = f"第 {finish} 分钟仍在教室外，办理后本局超时"
+                          f'步行      {arrival - finish} 分钟          前往目标教室')
                 self.execute.configure(state="normal", bg=GREEN, text=f"办理任务\n第 {finish} 分钟办完")
         self.plan_title.configure(text=title)
         self.details.configure(text=detail)
+        if plan and not plan["reason"] and plan["timeout"]:
+            self.eta.configure(text=f'第 {plan["finish"]} 分钟仍在教室外，办理后本局超时', fg=RED, bg=CREAM)
+            return
         margin = limit - arrival
         note = f"余 {margin} 分钟" if margin > 0 else "压线" if margin == 0 else f"迟到 {-margin} 分钟"
         self.eta.configure(text=f"{caption}    第 {arrival} 分钟  ·  {note}", bg=MINT if margin > 0 else CREAM,
                            fg=GREEN if margin > 0 else ORANGE if margin == 0 else RED)
-        if timeout:
-            self.eta.configure(text=timeout, fg=RED)
-        self.draw_map()
 
     def execute_task(self):
         if self.selected is None:
@@ -338,6 +343,32 @@ class RelayWindow:
         log.configure(state="disabled")
         self.draw_map()
 
+    def draw_route(self, points, walked, target):
+        """把同一路段的往返箭头沿固定法线错开，预览也占一条线。"""
+        canvas = self.canvas
+        legs = list(zip(walked, walked[1:]))
+        if target:
+            legs.append((walked[-1], target))
+        counts = Counter(frozenset(pair) for pair in legs)
+        lanes = {edge: (1 - count) / 2 for edge, count in counts.items()}
+        for i, (start, end) in enumerate(legs):
+            if start == end:
+                continue
+            preview = target and i == len(legs) - 1
+            x, y = points[start]
+            u, v = points[end]
+            edge = frozenset((start, end))
+            shift = lanes[edge] * (12 if (x, y) < (u, v) else -12) / hypot(u - x, v - y)
+            lanes[edge] += 1
+            dx, dy = (y - v) * shift, (u - x) * shift
+            x, y, u, v = x + dx, y + dy, u + dx, v + dy
+            middle = (x + (u - x) * .54, y + (v - y) * .54)
+            color = "#d96518" if preview else GREEN
+            style = dict(fill=color, width=4, dash=(7, 6) if preview else (), tags="preview" if preview else "route")
+            canvas.create_line(x, y, u, v, width=8, fill=WHITE)
+            canvas.create_line(x, y, *middle, arrow="last", arrowshape=(10, 13, 5), **style)
+            canvas.create_line(*middle, u, v, **style)
+
     def draw_map(self, event=None):
         canvas = self.canvas
         width, height = canvas.winfo_width(), canvas.winfo_height()
@@ -353,27 +384,7 @@ class RelayWindow:
         if route:
             walked.extend(step["location"] for step in route["steps"])
         target = self.target if self.routes is None else None
-        legs = list(zip(walked, walked[1:]))
-        if target:
-            legs.append((walked[-1], target))
-        edges = [frozenset(pair) for pair in legs]
-        for i, (start, end) in enumerate(legs):
-            if start == end:
-                continue
-            preview = target and i == len(legs) - 1
-            x, y = points[start]
-            u, v = points[end]
-            # 同一段往返时沿固定法线错开，让两个方向的箭头都可见。
-            lane = edges[:i].count(edges[i]) - (edges.count(edges[i]) - 1) / 2
-            shift = lane * (12 if (x, y) < (u, v) else -12) / hypot(u - x, v - y)
-            dx, dy = (y - v) * shift, (u - x) * shift
-            x, y, u, v = x + dx, y + dy, u + dx, v + dy
-            middle = (x + (u - x) * .54, y + (v - y) * .54)
-            color = "#d96518" if preview else GREEN
-            style = dict(fill=color, width=4, dash=(7, 6) if preview else (), tags="preview" if preview else "route")
-            canvas.create_line(x, y, u, v, width=8, fill=WHITE)
-            canvas.create_line(x, y, *middle, arrow="last", arrowshape=(10, 13, 5), **style)
-            canvas.create_line(*middle, u, v, **style)
+        self.draw_route(points, walked, target)
 
         for name, (x, y) in points.items():
             _, _, short, pic = MAP_POINTS[name]

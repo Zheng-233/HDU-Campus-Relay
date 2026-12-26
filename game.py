@@ -18,22 +18,13 @@ RULES = ("先选任务，再到正心楼签到。分数越高越好，同分比�
 
 
 def new_game(level):
-    return {
-        "location": level["start"],
-        "elapsed": 0,
-        "points": 0,
-        "completed": set(),
-        "steps": [],
-        "status": "playing",
-    }
+    return dict(location=level["start"], elapsed=0, points=0,
+                completed=set(), steps=[], status="playing")
 
 
 def copy_game(state):
-    """让策略尝试任务时拥有独立的已完成任务和路线记录。"""
-    copy = state.copy()
-    copy["completed"] = state["completed"].copy()
-    copy["steps"] = state["steps"].copy()
-    return copy
+    """分支各自追加步骤，已记录的单步内容只读。"""
+    return dict(state, completed=state["completed"].copy(), steps=state["steps"].copy())
 
 
 def walk_minutes(start, destination):
@@ -45,65 +36,68 @@ def minutes_to_classroom(state):
 
 
 def plan_task(level, state, task_id):
-    """算出任务的步行、等待和办理时间，供菜单和实际操作复用。"""
+    """只预览。reason 表示禁止办理，预警会迟到时仍允许玩家选择。"""
     task = level["tasks"][task_id]
     walk = walk_minutes(state["location"], task["location"])
     arrival = state["elapsed"] + walk
     window = task.get("window")
-    opens_at = window[0] if window is not None else 0
-    wait = max(0, opens_at - arrival)
+    wait = max(0, window[0] - arrival) if window else 0
     service = task["service_minutes"]
     finish = arrival + wait + service
+    check_in = finish + walk_minutes(task["location"], CLASSROOM)
+    limit = level["time_limit"]
+    within_window = not window or finish <= window[1]
 
     status, reason = "可办理", None
     required = task.get("requires", ())
     if task_id in state["completed"]:
         status, reason = "已完成", "本项已经计分，请选择其他任务。"
-    elif window and finish > window[1]:
+    elif not within_window:
         status, reason = "已截止", f"最快第 {finish} 分钟办完，已赶不上第 {window[1]} 分钟的截止。"
     elif required and not state["completed"].issuperset(required):
         status = "未解锁"
         reason = "\n".join(f'{"已办" if k in state["completed"] else "待办"}　{k}  {level["tasks"][k]["name"]}'
                            for k in required)
-    elif finish + walk_minutes(task["location"], CLASSROOM) > level["time_limit"]:
+    elif check_in > limit:
         status = "会迟到"
-    return dict(walk=walk, wait=wait, service=service, finish=finish, reason=reason, status=status)
+    # 在任务点耗尽时间会直接结束本局。on_time 只看时间，暂未解锁的任务仍可能得分。
+    return dict(walk=walk, wait=wait, service=service, finish=finish, check_in=check_in,
+                timeout=finish >= limit, on_time=within_window and check_in <= limit,
+                reason=reason, status=status)
 
 
-def record_step(state, name, walk, wait=0, service=0, points=0):
-    """行动结束后，从当前状态读取实际位置和累计时间。"""
-    state["steps"].append({
-        "name": name, "location": state["location"],
-        "walk": walk, "wait": wait, "service": service,
-        "finish": state["elapsed"], "points": points,
-    })
+def task_plans(level, state, *, remaining_only=False):
+    """保留菜单顺序。每次刷新或搜索节点只算一轮，行动后即失效。"""
+    return {key: plan_task(level, state, key) for key in level["tasks"]
+            if not remaining_only or key not in state["completed"]}
 
 
-def complete_task(level, state, task_id):
-    """执行一次任务。返回提示文字表示操作被拒绝，原状态不变。"""
+def record_step(state, name, location, plan, points=0):
+    """一次更新位置、时钟和得分，复盘直接使用该步的结算结果。"""
+    state["location"] = location
+    state["elapsed"] = plan["finish"]
+    state["points"] += points
+    state["steps"].append(dict(name=name, location=location, walk=plan["walk"], wait=plan["wait"],
+                               service=plan["service"], finish=plan["finish"], points=points))
+
+
+def complete_task(level, state, task_id, *, plan=None):
+    """被拒绝时返回原因且不改变状态。搜索可复用同一状态下该任务的预览。"""
     if state["status"] != "playing":
         return "本局已经结束。"
     if task_id not in level["tasks"]:
         return "请输入菜单中的编号。"
 
-    plan = plan_task(level, state, task_id)
+    if plan is None:
+        plan = plan_task(level, state, task_id)
     if plan["reason"] is not None:
         return plan["reason"]
-
     task = level["tasks"][task_id]
-    state["elapsed"] = plan["finish"]
-    state["location"] = task["location"]
-    awarded_points = 0
-    # 所有任务点都在教室外。在任务点耗尽时间时，本局超时。
-    if state["elapsed"] >= level["time_limit"]:
+    if plan["timeout"]:
         state["status"] = "late"
     else:
         state["completed"].add(task_id)
-        awarded_points = task["points"]
-        state["points"] += awarded_points
-
-    record_step(state, task["name"], plan["walk"], plan["wait"], plan["service"], awarded_points)
-    return None
+    record_step(state, task["name"], task["location"], plan, 0 if plan["timeout"] else task["points"])
 
 
 def check_in(level, state):
@@ -112,7 +106,6 @@ def check_in(level, state):
         return
 
     walk = minutes_to_classroom(state)
-    state["elapsed"] += walk
-    state["location"] = CLASSROOM
+    plan = dict(walk=walk, wait=0, service=0, finish=state["elapsed"] + walk)
+    record_step(state, "去教室签到", CLASSROOM, plan)
     state["status"] = "success" if state["elapsed"] <= level["time_limit"] else "late"
-    record_step(state, "去教室签到", walk)

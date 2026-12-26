@@ -22,8 +22,8 @@ def show_records():
 def show_turn(level, state, check_in):
     elapsed = state["elapsed"]
     print(f'\n{state["location"]}｜已用 {elapsed} 分钟｜剩余 {level["time_limit"] - elapsed} 分钟｜暂得 {state["points"]} 分')
-    for key, task in level["tasks"].items():
-        plan = game.plan_task(level, state, key)
+    for key, plan in game.task_plans(level, state).items():
+        task = level["tasks"][key]
         info = f'{key}. {task["name"]}｜{task["location"]}｜{task["points"]} 分｜{plan["status"]}'
         if "window" in task:
             start, end = task["window"]
