@@ -19,8 +19,8 @@ def nearest_route(level):
     state = game.new_game(level)
     while True:
         plans = game.task_plans(level, state, remaining_only=True)
-        eligible = (k for k, p in plans.items() if not p["reason"] and p["on_time"])
-        nearest = min(eligible, key=lambda k: plans[k]["walk"], default=None)
+        eligible = [task_id for task_id, plan in plans.items() if not plan["reason"] and plan["on_time"]]
+        nearest = min(eligible, key=lambda task_id: plans[task_id]["walk"], default=None)
         if nearest is None:
             game.check_in(level, state)
             return state
@@ -28,60 +28,62 @@ def nearest_route(level):
 
 
 def score_bound(level, state, plans=None):
-    """上界要包含尚未解锁的任务，不能按当前能否执行筛选。"""
+    """乐观估分。单独考虑各项，暂时忽略前置要求和任务之间的时间冲突。"""
     if plans is None:
         plans = game.task_plans(level, state, remaining_only=True)
-    return state["points"] + sum(max(0, level["tasks"][k]["points"]) for k, plan in plans.items()
-                                 if plan["on_time"] and k not in state["completed"])
+    bound = state["points"]
+    for task_id, plan in plans.items():
+        if task_id not in state["completed"] and plan["on_time"]:
+            bound += max(0, level["tasks"][task_id]["points"])
+    return bound
 
 
 def search_routes(level, prune=True, *, nearby=None):
-    """共享同一递归。开启剪枝时，以就近策略的可行解为初始最好成绩。"""
+    """深度优先搜索。关闭剪枝可用同一套规则枚举路线，核对最优成绩。"""
     stats = dict(expanded=0, dominated=0, bounded=0)
-    arrivals = {}
+    earliest = {}
     best = None
-    if prune:
-        seed = nearby if nearby is not None else nearest_route(level)
-        if seed["status"] == "success":
-            best = game.copy_game(seed)
+    if prune and nearby is None:
+        nearby = nearest_route(level)
+    if prune and nearby["status"] == "success":
+        best = game.copy_game(nearby)
 
     def visit(state):
         nonlocal best
+        # 支配剪枝。已办任务相同就同分，地点也相同时，先到者能等到后到者出发。
         if prune:
             key = (frozenset(state["completed"]), state["location"])
             elapsed = state["elapsed"]
-            if elapsed >= arrivals.get(key, float("inf")):
+            if key in earliest and elapsed >= earliest[key]:
                 stats["dominated"] += 1
                 return
-            arrivals[key] = elapsed
+            earliest[key] = elapsed
+
+        # 上界剪枝。总分上界相等时仍可能更快，所以只剪严格低于最佳分的分支。
         plans = game.task_plans(level, state, remaining_only=True)
-        # 同分还可能更快，因此只剪上界严格较低的分支。
-        if prune and TRIANGLE_OK and best and score_bound(level, state, plans) < best["points"]:
-            stats["bounded"] += 1
-            return
+        if prune and TRIANGLE_OK and best is not None:
+            if score_bound(level, state, plans) < best["points"]:
+                stats["bounded"] += 1
+                return
+
+        # 选择一，立即签到。元组先比较得分，同分时负用时越大，签到越早。
         stats["expanded"] += 1
         arrival = state["elapsed"] + game.minutes_to_classroom(state)
-        score = (state["points"], -arrival)
-        if arrival <= level["time_limit"] and (best is None or score > (best["points"], -best["elapsed"])):
+        improves = best is None or (state["points"], -arrival) > (best["points"], -best["elapsed"])
+        if arrival <= level["time_limit"] and improves:
             best = game.copy_game(state)
             game.check_in(level, best)
+
+        # 选择二，再办一项。在副本上试走，递归结束后原状态还能尝试下一项。
         for task_id, plan in plans.items():
             if plan["reason"] or plan["timeout"]:
                 continue
-            candidate = game.copy_game(state)
-            game.complete_task(level, candidate, task_id, plan=plan)
-            visit(candidate)
+            next_state = game.copy_game(state)
+            game.complete_task(level, next_state, task_id, plan=plan)
+            visit(next_state)
 
     visit(game.new_game(level))
     return best, stats
-
-
-def compare_routes(level, state):
-    """按两个界面相同的顺序返回三条路线和搜索统计。"""
-    nearby = nearest_route(level)
-    best, stats = search_routes(level, nearby=nearby)
-    routes = (("你的路线", state), ("就近策略", nearby), ("剪枝最优", best))
-    return routes, stats
 
 
 def rating(level, state, best):
@@ -103,6 +105,24 @@ def rating(level, state, best):
     return "D", gap
 
 
+def missed_deadline(level, route, best):
+    """从签到前的最后一个任务点出发，检查能否补办最优路线中的限时任务。"""
+    if not best or route["status"] != "success" or len(route["steps"]) < 2:
+        return ""
+    last = route["steps"][-2]
+    before = dict(route, location=last["location"], elapsed=last["finish"])
+    missed = best["completed"] - route["completed"]
+    for task_id, task in level["tasks"].items():
+        unlocked = route["completed"].issuperset(task.get("requires", ()))
+        if task_id not in missed or "window" not in task or not unlocked:
+            continue
+        finish = game.plan_task(level, before, task_id)["finish"]
+        delay = finish - task["window"][1]
+        if delay > 0:
+            return f'「{task["name"]}」最早第 {finish} 分钟，晚 {delay} 分钟'
+    return ""
+
+
 def review(level, state, best):
     """参考路线不唯一，提示从哪一步开始尝试另一种走法。"""
     if best is None:
@@ -115,21 +135,29 @@ def review(level, state, best):
         return f"S  完美接力    {points} 分  /  {elapsed} 分钟", gap
     else:
         title = f'{grade}  签到成功    {points} / {best["points"]} 分  ·  {elapsed} 分钟'
-    if grade in ("B", "C", "D") and len(state["steps"]) > 1:
-        # 从签到前的位置检查漏掉的限时任务，解释为什么最后一刻来不及补办。
-        last = state["steps"][-2]
-        before = dict(state, location=last["location"], elapsed=last["finish"])
-        missed = best["completed"] - state["completed"]
-        for key, task in level["tasks"].items():
-            if key in missed and "window" in task and state["completed"].issuperset(task.get("requires", ())):
-                plan = game.plan_task(level, before, key)
-                if plan["status"] == "已截止":
-                    gap += f'。任务 {key} 最早第 {plan["finish"]} 分钟补完，截止第 {task["window"][1]} 分钟'
-                    break
+    missed = missed_deadline(level, state, best)
+    if missed and grade in ("B", "C", "D"):
+        gap += "。" + missed
     for i, (mine, ref) in enumerate(zip(state["steps"], best["steps"]), 1):
         if mine["name"] != ref["name"]:
             return title, f'{gap}。第 {i} 步可试「{ref["name"]}」。'
     return title, gap + "。可切换到最优路线查看每步用时。"
+
+
+def recap(level, player):
+    """两种界面共用复盘结果，每条路线附上自己的说明。"""
+    nearby = nearest_route(level)
+    best, stats = search_routes(level, nearby=nearby)
+    walk = sum(step["walk"] for step in player["steps"])
+    wait = sum(step["wait"] for step in player["steps"])
+    service = sum(step["service"] for step in player["steps"])
+    timing = f'本局用时 {player["elapsed"]} 分钟\n步行 {walk} 分钟　等待 {wait} 分钟　办理 {service} 分钟'
+    missed = missed_deadline(level, nearby, best)
+    greedy = "先保证能准时签到，再选步行最近的任务。\n" + (missed or "步行时间相同，优先选编号靠前的任务。")
+    search = (f'搜索访问 {sum(stats.values())} 次　展开 {stats["expanded"]} 次\n'
+              f'支配剪枝 {stats["dominated"]} 次　上界剪枝 {stats["bounded"]} 次')
+    routes = (("你的路线", player, timing), ("就近策略", nearby, greedy), ("剪枝最优", best, search))
+    return routes, review(level, player, best)
 
 
 def benchmark(levels):

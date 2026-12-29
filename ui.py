@@ -28,8 +28,8 @@ MAP_POINTS = {
 COLORS = {"已完成": MUTED, "未解锁": ORANGE, "已截止": RED, "会迟到": RED, "可办理": GREEN}
 
 
-def label(parent, text="", size=14, color=INK, bold=False, **options):
-    return tk.Label(parent, text=text, bg=parent["bg"], fg=color, justify="left",
+def label(parent, text="", size=14, color=INK, bold=False, bg=None, **options):
+    return tk.Label(parent, text=text, bg=bg or parent["bg"], fg=color, justify="left",
                     font=(FONT, -size, "bold" if bold else "normal"), **options)
 
 
@@ -70,9 +70,7 @@ class RelayWindow:
             child.destroy()
         bar = tk.Frame(self.root, bg=PINE, padx=20, pady=10)
         bar.pack(fill="x")
-        badge = label(bar, "HDU", 14, PINE, True, padx=6, pady=4)
-        badge.configure(bg="#f6da86")
-        badge.pack(side="left")
+        label(bar, "HDU", 14, PINE, True, bg="#f6da86", padx=6, pady=4).pack(side="left")
         label(bar, "杭电课间接力", 19, WHITE, True).pack(side="left", padx=10)
         label(bar, "绍兴校区", 14, "#c8e4d7").pack(side="left")
         if not home:
@@ -85,8 +83,7 @@ class RelayWindow:
         self.status = label(header, "", 17, GREEN, True)
         self.status.pack(side="right")
         if not home:
-            number = label(header, self.level_id.zfill(2), 22, GREEN, True, padx=11, pady=7)
-            number.configure(bg=MINT)
+            number = label(header, self.level_id.zfill(2), 22, GREEN, True, bg=MINT, padx=11, pady=7)
             number.pack(side="left", padx=(0, 10))
         label(header, title, 22, INK, True).pack(anchor="w")
         label(header, subtitle, 14, MUTED, wraplength=670).pack(anchor="w")
@@ -223,20 +220,26 @@ class RelayWindow:
         self.count.configure(text=f"已用 {elapsed} / {limit} 分钟    ·    已完成 {len(done)} / {len(tasks)}")
         plans = game.task_plans(self.level, self.state)
         self.update_table(plans)
-        self.update_preview(plans.get(self.selected), message)
+        self.update_preview(plans, message)
         self.draw_map()
 
-    def update_preview(self, plan, message):
+    def update_preview(self, plans, message):
+        plan = plans.get(self.selected)
         elapsed, limit = self.state["elapsed"], self.level["time_limit"]
         walk = game.minutes_to_classroom(self.state)
         caption, arrival = "直接签到", elapsed + walk
-        self.sign_in.configure(text=f"直接签到\n第 {arrival} 分钟到达", fg=RED if arrival > limit else GREEN)
+        points = self.state["points"]
+        direct = f"直接签到 · {points} 分" if arrival <= limit else "签到会迟到"
+        self.sign_in.configure(text=f"{direct}\n第 {arrival} 分钟到达", fg=RED if arrival > limit else GREEN)
         self.execute.configure(state="disabled", bg=PAPER, text="办理任务\n请选择任务")
         if plan is None:
             title = f"当前位置到教室还需步行 {walk} 分钟"
             detail = message or "点建筑或任务预览，不扣时间。连点可切换。\n对比两种到达时间，再决定办事还是签到。"
             if self.level_id == "1" and not self.state["completed"] and not message:
                 detail = "先点图文店，再点绍味堂，预览不扣时间。\n比较得分和到达时间，选一项办理后签到。"
+            can_continue = any(p["on_time"] and not p["reason"] for p in plans.values())
+            if self.target is None and arrival <= limit and not can_continue:
+                detail = detail.splitlines()[0] + "\n再办任务会迟到，建议现在直接签到。"
         else:
             task = self.level["tasks"][self.selected]
             title = MAP_POINTS[self.target][2] + f'   {task["points"]} 分'
@@ -249,12 +252,14 @@ class RelayWindow:
                 self.execute.configure(text=plan["status"])
             else:
                 finish = plan["finish"]
-                caption, arrival = "办完再签到", plan["check_in"]
+                arrival = plan["check_in"]
+                caption = f'办完再签到 · {points + task["points"]} 分' if plan["on_time"] else "办完再签到"
                 detail = (f'步行      {plan["walk"]} 分钟          第 {elapsed + plan["walk"]} 分钟到达\n'
                           f'等待      {plan["wait"]} 分钟          第 {finish - plan["service"]} 分钟开始\n'
                           f'办理      {plan["service"]} 分钟          第 {finish} 分钟办完\n'
                           f'步行      {arrival - finish} 分钟          前往目标教室')
-                self.execute.configure(state="normal", bg=GREEN, text=f"办理任务\n第 {finish} 分钟办完")
+                action, color = ("办理任务", GREEN) if plan["on_time"] else ("仍要办理", RED)
+                self.execute.configure(state="normal", bg=color, text=f"{action}\n第 {finish} 分钟办完")
         self.plan_title.configure(text=title)
         self.details.configure(text=detail)
         if plan and not plan["reason"] and plan["timeout"]:
@@ -284,8 +289,7 @@ class RelayWindow:
 
     def show_recap(self):
         new_best, error = records.save_result(self.level_id, self.state)
-        self.routes, counts = strategy.compare_routes(self.level, self.state)
-        summary, hint = strategy.review(self.level, self.state, self.routes[-1][1])
+        self.routes, (summary, hint) = strategy.recap(self.level, self.state)
         if error:
             hint += "  纪录保存失败，请检查文件。"
         elif new_best:
@@ -296,7 +300,7 @@ class RelayWindow:
         choices = tk.Frame(page, bg=PAPER)
         choices.pack(fill="x", pady=(0, 12))
         self.route_buttons = []
-        for index, (name, route) in enumerate(self.routes):
+        for index, (name, route, _) in enumerate(self.routes):
             score = "无有效成绩"
             if route and route["status"] == "success":
                 score = f'{route["points"]} 分   /   {route["elapsed"]} 分钟'
@@ -311,9 +315,8 @@ class RelayWindow:
         next_id = str(int(self.level_id) + 1)
         if next_id in LEVELS:
             button(actions, "下一关  →", lambda: self.start_level(next_id), True).pack(side="right", fill="x", expand=True, padx=(8, 0))
-        count_text = (f'搜索访问 {sum(counts.values())}    展开 {counts["expanded"]}\n'
-                      f'支配剪枝 {counts["dominated"]}    上界剪枝 {counts["bounded"]}')
-        label(panel, count_text, 13, MUTED).pack(side="bottom", anchor="w", pady=8)
+        self.route_note = label(panel, size=13, color=GREEN, bg=MINT, anchor="w", wraplength=300, padx=8, pady=6)
+        self.route_note.pack(side="bottom", fill="x", pady=8)
         self.route_title = label(panel, "", 17, GREEN, True)
         self.route_title.pack(anchor="w", pady=(0, 10))
         scrollbar = ttk.Scrollbar(panel)
@@ -329,7 +332,8 @@ class RelayWindow:
         self.route_index = index
         for number, tab in enumerate(self.route_buttons):
             tab.configure(bg=GREEN if number == index else WHITE, fg=WHITE if number == index else GREEN)
-        name, route = self.routes[index]
+        name, route, note = self.routes[index]
+        self.route_note.configure(text=note)
         log = self.route_details
         log.configure(state="normal")
         log.delete("1.0", "end")

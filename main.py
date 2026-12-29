@@ -30,23 +30,24 @@ def show_turn(level, state, check_in):
             info += f'｜时段 {start}～{end}'
         if not plan["reason"]:
             info += f'｜步行 {plan["walk"]} 等待 {plan["wait"]} 办理 {plan["service"]}｜第 {plan["finish"]} 分钟办完'
+            info += '，在教室外超时' if plan["timeout"] else f'，再签到第 {plan["check_in"]} 分钟到达'
         print(info, plan["reason"] or "")
     print(f'{check_in}. 去教室签到（第 {elapsed + game.minutes_to_classroom(state)} 分钟到达）  0. 返回主菜单')
 
 
 def show_result(key, level, state):
     new_best, error = records.save_result(key, state)
-    routes, _ = strategy.compare_routes(level, state)
-    print(*strategy.review(level, state, routes[-1][1]), sep="\n")
+    routes, result = strategy.recap(level, state)
+    print(*result, sep="\n")
     if error:
         print("保存个人纪录失败", error)
     elif new_best:
         print("已刷新本关个人纪录。")
-    for name, route in routes:
+    for name, route, note in routes:
         if route is None:
             continue
         score = f'{route["points"]} 分' if route["status"] == "success" else "超时，无有效成绩"
-        print(f'\n{name}｜{score}｜{route["elapsed"]} 分钟')
+        print(f'\n{name}｜{score}｜{route["elapsed"]} 分钟\n{note}')
         for i, step in enumerate(route["steps"], 1):
             print(f'  {i}. {step["name"]}（步行 {step["walk"]} 等待 {step["wait"]} 办理 {step["service"]}，'
                   f'累计 {step["finish"]} 分钟，+{step["points"]} 分）')
