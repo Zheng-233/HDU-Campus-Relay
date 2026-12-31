@@ -26,6 +26,8 @@ MAP_POINTS = {
     CLASSROOM: (.415, .887, "正心楼 · 目标教室", "classroom"),
 }
 COLORS = {"已完成": MUTED, "未解锁": ORANGE, "已截止": RED, "会迟到": RED, "可办理": GREEN}
+HELP = ("点地图或任务表预览，连点可切换同一地点的任务。\n"
+        "选好后点「办理任务」，最后点「直接签到」。\n\n" + game.RULES)
 
 
 def label(parent, text="", size=14, color=INK, bold=False, bg=None, **options):
@@ -40,15 +42,10 @@ def button(parent, text, command, primary=False, **options):
                      disabledforeground=MUTED, **options)
 
 
-def help_dialog():
-    messagebox.showinfo("玩法说明", "点地图或任务表预览，连点可切换同一地点的任务。\n"
-                        "选好后点「办理任务」，最后点「直接签到」。\n\n" + game.RULES)
-
-
 class RelayWindow:
     def __init__(self, root):
         self.root = root
-        root.title("杭电课间接力")
+        root.title(f"杭电课间接力 {game.VERSION}")
         root.geometry("1120x720")
         root.minsize(960, 640)
         self.art = {}
@@ -72,10 +69,10 @@ class RelayWindow:
         bar.pack(fill="x")
         label(bar, "HDU", 14, PINE, True, bg="#f6da86", padx=6, pady=4).pack(side="left")
         label(bar, "杭电课间接力", 19, WHITE, True).pack(side="left", padx=10)
-        label(bar, "绍兴校区", 14, "#c8e4d7").pack(side="left")
+        label(bar, f"绍兴校区    ·    {game.VERSION}", 14, "#c8e4d7").pack(side="left")
         if not home:
             button(bar, "返回选关", self.show_home).pack(side="right", padx=(10, 0))
-        button(bar, "玩法说明", help_dialog, True).pack(side="right")
+        button(bar, "玩法说明", lambda: messagebox.showinfo("玩法说明", HELP), True).pack(side="right")
         page = tk.Frame(self.root, bg=PAPER, padx=18, pady=14)
         page.pack(fill="both", expand=True)
         header = tk.Frame(page, bg=PAPER)
@@ -160,15 +157,16 @@ class RelayWindow:
         self.details = label(panel, "", 14, INK, wraplength=315, anchor="w", height=4)
         self.details.pack(side="bottom", fill="x")
         self.plan_title.pack(side="bottom", anchor="w", pady=(7, 0))
+        long_list = len(self.level["tasks"]) > 5
         table = self.table = ttk.Treeview(panel, columns=("task", "points", "status"), show="",
-                                          selectmode="browse", style="Tasks.Treeview" if len(self.level["tasks"]) > 5 else "Short.Tasks.Treeview")
+                                          selectmode="browse", style="Tasks.Treeview" if long_list else "Short.Tasks.Treeview")
         for col, width in zip(table["columns"], (174, 48, 64)):
             table.column(col, width=width, minwidth=width, stretch=col == "task")
         for status, color in COLORS.items():
             table.tag_configure(status, foreground=color)
         for key in self.level["tasks"]:
             table.insert("", "end", iid=key)
-        if len(self.level["tasks"]) > 5:
+        if long_list:
             table.bind("<Configure>", lambda e: table.see(self.selected) if self.selected else None)
             bar = ttk.Scrollbar(panel, command=table.yview)
             bar.pack(side="right", fill="y")
@@ -179,19 +177,19 @@ class RelayWindow:
 
     def on_select(self, event):
         selection = self.table.selection()
-        if selection and selection[0] != self.selected:
-            self.select_task(selection[0])
-
-    def select_task(self, task_id):
-        self.selected, self.target = task_id, self.level["tasks"][task_id]["location"]
-        self.refresh_turn()
+        if selection:
+            self.selected = selection[0]
+            self.target = self.level["tasks"][self.selected]["location"]
+            self.table.focus(self.selected)
+            self.table.see(self.selected)
+            self.refresh_turn()
 
     def pick_on_map(self, event):
         tags = self.canvas.gettags("current")
         here = [key for key, task in self.level["tasks"].items() if f'place:{task["location"]}' in tags]
         if here:
             index = here.index(self.selected) + 1 if self.selected in here else 0
-            self.select_task(here[index % len(here)])
+            self.table.selection_set(here[index % len(here)])
         elif f"place:{CLASSROOM}" in tags:
             self.selected, self.target = None, CLASSROOM
             self.refresh_turn("已选目标教室。点击「直接签到」结束本局。")
@@ -205,12 +203,7 @@ class RelayWindow:
             task, status = self.level["tasks"][key], plan["status"]
             row = (f'{key:>2}   {task["name"]}', f'+{task["points"]} 分', status)
             self.table.item(key, values=row, tags=(status,))
-        if self.selected:
-            if self.table.selection() != (self.selected,):
-                self.table.selection_set(self.selected)
-            self.table.focus(self.selected)
-            self.table.see(self.selected)
-        elif self.table.selection():
+        if self.selected is None and self.table.selection():
             self.table.selection_remove(*self.table.selection())
 
     def refresh_turn(self, message=""):
@@ -226,20 +219,19 @@ class RelayWindow:
     def update_preview(self, plans, message):
         plan = plans.get(self.selected)
         elapsed, limit = self.state["elapsed"], self.level["time_limit"]
-        walk = game.minutes_to_classroom(self.state)
-        caption, arrival = "直接签到", elapsed + walk
+        caption, arrival = "直接签到", elapsed + game.minutes_to_classroom(self.state)
         points = self.state["points"]
         direct = f"直接签到 · {points} 分" if arrival <= limit else "签到会迟到"
         self.sign_in.configure(text=f"{direct}\n第 {arrival} 分钟到达", fg=RED if arrival > limit else GREEN)
         self.execute.configure(state="disabled", bg=PAPER, text="办理任务\n请选择任务")
         if plan is None:
-            title = f"当前位置到教室还需步行 {walk} 分钟"
+            title = f"当前位置到教室还需步行 {arrival - elapsed} 分钟"
             detail = message or "点建筑或任务预览，不扣时间。连点可切换。\n对比两种到达时间，再决定办事还是签到。"
             if self.level_id == "1" and not self.state["completed"] and not message:
                 detail = "先点图文店，再点绍味堂，预览不扣时间。\n比较得分和到达时间，选一项办理后签到。"
             can_continue = any(p["on_time"] and not p["reason"] for p in plans.values())
             if self.target is None and arrival <= limit and not can_continue:
-                detail = detail.splitlines()[0] + "\n再办任务会迟到，建议现在直接签到。"
+                detail = detail.splitlines()[0] + "\n没有合适的下一项，建议现在直接签到。"
         else:
             task = self.level["tasks"][self.selected]
             title = MAP_POINTS[self.target][2] + f'   {task["points"]} 分'
@@ -294,7 +286,6 @@ class RelayWindow:
             hint += "  纪录保存失败，请检查文件。"
         elif new_best:
             summary += "    新纪录"
-        self.route_index = 0
         page = self.page(summary, hint)
         self.status.configure(text="赛后路线对比")
         choices = tk.Frame(page, bg=PAPER)
@@ -384,9 +375,8 @@ class RelayWindow:
             canvas.create_image(width / 2, height / 2, image=campus)
         points = {name: (width * x, height * y) for name, (x, y, _, _) in MAP_POINTS.items()}
         route = self.state if self.routes is None else self.routes[self.route_index][1]
-        walked = [self.level["start"]]
-        if route:
-            walked.extend(step["location"] for step in route["steps"])
+        steps = route["steps"] if route else []
+        walked = [self.level["start"]] + [step["location"] for step in steps]
         target = self.target if self.routes is None else None
         self.draw_route(points, walked, target)
 

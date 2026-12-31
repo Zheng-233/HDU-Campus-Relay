@@ -146,6 +146,15 @@ def review(level, state, best):
 
 def recap(level, player):
     """两种界面共用复盘结果，每条路线附上自己的说明。"""
+    def comparison(route):
+        if player["status"] != "success" or not route or route["status"] != "success":
+            return ""
+        points = route["points"] - player["points"]
+        minutes = route["elapsed"] - player["elapsed"]
+        score = "与你同分" if not points else f'比你{"多" if points > 0 else "少"} {abs(points)} 分'
+        time = "同时签到" if not minutes else f'{"晚" if minutes > 0 else "早"} {abs(minutes)} 分钟签到'
+        return f"{score}，{time}\n"
+
     nearby = nearest_route(level)
     best, stats = search_routes(level, nearby=nearby)
     walk = sum(step["walk"] for step in player["steps"])
@@ -153,8 +162,8 @@ def recap(level, player):
     service = sum(step["service"] for step in player["steps"])
     timing = f'本局用时 {player["elapsed"]} 分钟\n步行 {walk} 分钟　等待 {wait} 分钟　办理 {service} 分钟'
     missed = missed_deadline(level, nearby, best)
-    greedy = "先保证能准时签到，再选步行最近的任务。\n" + (missed or "步行时间相同，优先选编号靠前的任务。")
-    search = (f'搜索访问 {sum(stats.values())} 次　展开 {stats["expanded"]} 次\n'
+    greedy = comparison(nearby) + (missed or "在能准时签到的任务中选最近的，同距按编号。")
+    search = (comparison(best) + f'搜索访问 {sum(stats.values())} 次　展开 {stats["expanded"]} 次\n'
               f'支配剪枝 {stats["dominated"]} 次　上界剪枝 {stats["bounded"]} 次')
     routes = (("你的路线", player, timing), ("就近策略", nearby, greedy), ("剪枝最优", best, search))
     return routes, review(level, player, best)

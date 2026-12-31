@@ -74,7 +74,7 @@ def play_level(key):
 
 
 def main():
-    print("杭电课间接力（路线与时间为游戏设定）")
+    print(f"杭电课间接力 {game.VERSION}（路线与时间为游戏设定）")
     menu = "\n".join(f'{k}. {v["difficulty"]} · {v["title"]}' for k, v in LEVELS.items())
     try:
         while True:
@@ -97,6 +97,7 @@ def main():
 
 if __name__ == "__main__":
     parser = ArgumentParser(description="杭电课间接力")
+    parser.add_argument("--version", action="version", version=f"杭电课间接力 {game.VERSION}")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--terminal", action="store_true", help="使用终端界面")
     modes.add_argument("--benchmark", action="store_true", help="对照两种递归搜索")
@@ -107,5 +108,4 @@ if __name__ == "__main__":
         main()
     else:
         from ui import run
-
         run()

@@ -2,6 +2,8 @@
 
 from levels import CLASSROOM, LEVELS, WALK_MINUTES
 
+VERSION = "v1.0.0"
+
 
 def grade_line(level):
     return "   ".join(f"{grade} {score} 分" + (f"（≤{limit} 分钟）" if limit < level["time_limit"] else "")
@@ -88,8 +90,7 @@ def complete_task(level, state, task_id, *, plan=None):
     if task_id not in level["tasks"]:
         return "请输入菜单中的编号。"
 
-    if plan is None:
-        plan = plan_task(level, state, task_id)
+    plan = plan if plan is not None else plan_task(level, state, task_id)
     if plan["reason"] is not None:
         return plan["reason"]
     task = level["tasks"][task_id]
